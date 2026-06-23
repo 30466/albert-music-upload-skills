@@ -1,0 +1,10 @@
+interface:
+  display_name: "Albert Music Upload"
+  short_description: "批量上传音频文件到 abm48.com，自动提取元数据、查重、联网搜索原唱信息。"
+  default_prompt: >
+    批量上传音频文件到 albert-music 网站 (abm48.com)。
+    先打开浏览器让用户登录以获取 access_token，
+    然后扫描指定目录中的音频文件并展示目录结构给用户确认，
+    用户自行分批。对每首歌：从文件名提取标题、从文件夹提取翻唱者和日期
+    （06:00 边界）、搜索网站查重复用原唱/语种信息、未命中则联网搜索、
+    询问用户状态和封面、最后调用上传接口。详见 SKILL.md。
