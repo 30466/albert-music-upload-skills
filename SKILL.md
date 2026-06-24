@@ -26,6 +26,7 @@ Token 文件: `~/.abm48_token.json`（自动管理）
 | `node abm_upload.mjs date <folderName>` | 解析时间文件夹，应用 06:00 边界，输出 `YYYYMMDD` |
 | `node abm_upload.mjs token-save` | 交互式保存 token（粘贴模式） |
 | `node abm_upload.mjs token-status` | 检查 token 有效期，过期自动刷新 |
+| `node abm_upload.mjs whoami` | 显示当前登录用户名 |
 
 **注意**: `search`/`meta`/`upload` 命令不再需要传 token，脚本自动从 `~/.abm48_token.json` 读取并管理。
 
@@ -34,6 +35,31 @@ Token 文件: `~/.abm48_token.json`（自动管理）
 ### Step 0: 加载 Skill
 
 阅读本 SKILL.md 获取完整工作流指令。加载后先告知用户已就绪。
+
+### Step 0.5: 检查 Playwright MCP
+
+检查当前环境是否有 `playwright_browser_navigate` 等浏览器工具可用。
+- **有** → 跳过本步
+- **没有** → 告知用户需要安装 Playwright MCP，在终端运行：
+
+  ```bash
+  npx @playwright/mcp
+  ```
+
+  然后在 opencode.json 的 mcpServers 中配置：
+
+  ```json
+  {
+    "mcpServers": {
+      "@playwright/mcp": {
+        "command": "npx",
+        "args": ["@playwright/mcp"]
+      }
+    }
+  }
+  ```
+
+  配置后重启对话。安装完成后继续后续步骤。
 
 ### Step 1: 获取 Token（零上下文暴露）
 
@@ -192,7 +218,7 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs m
 
 ```bash
 node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs upload \
-  '{"title":"晴天","cover_artists":"谭思慧","original_artists":"周杰伦","language":"国语歌(河外)","status":"直播","cover_date":"20250613","song_type":"翻唱","cover_art_url":"/static/covers/tansihui.jpg","uploader_username":"冬鹅白"}' \
+  '{"title":"晴天","cover_artists":"谭思慧","original_artists":"周杰伦","language":"国语歌(河外)","status":"直播","cover_date":"20250613","song_type":"翻唱","cover_art_url":"/static/covers/tansihui.jpg"}' \
   /path/to/audio.mp3 \
   [/path/to/cover.jpg]
 ```
@@ -221,7 +247,7 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs u
 | `cover_date` | `/api/date` 命令输出（06:00 边界） |
 | `song_type` | 默认 `翻唱`，网站查重命中则复用 |
 | `cover_art_url` | `"new_upload"` 或已有封面路径 |
-| `uploader_username` | 默认 `冬鹅白`（每批可改） |
+| `uploader_username` | 可选，不填则脚本自动从当前登录用户获取 |
 
 ## 注意
 

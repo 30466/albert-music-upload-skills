@@ -19,6 +19,7 @@ function usage() {
   node abm_upload.mjs date <folderName>               Parse date with 06:00 boundary
   node abm_upload.mjs token-save                      Save tokens via interactive paste
   node abm_upload.mjs token-status                    Check token validity, auto-refresh
+  node abm_upload.mjs whoami                          Show current logged-in user
 `);
 }
 
@@ -218,9 +219,25 @@ async function cmdMeta() {
   console.log(JSON.stringify({ covers, languages, statuses, songTypes }, null, 2));
 }
 
+async function cmdWhoami() {
+  const token = await loadToken();
+  const profile = await apiGet(token, '/api/me/profile');
+  console.log(profile.username);
+}
+
 async function cmdUpload(jsonStr, audioPath, coverPath) {
   const token = await loadToken();
   const data = JSON.parse(jsonStr);
+
+  // Auto-fill uploader_username if not provided
+  if (!data.uploader_username) {
+    try {
+      const profile = await apiGet(token, '/api/me/profile');
+      data.uploader_username = profile.username;
+    } catch (e) {
+      throw new Error('Cannot determine uploader username: ' + e.message);
+    }
+  }
 
   const formData = new FormData();
 
@@ -384,6 +401,10 @@ async function main() {
     }
     case 'token-status': {
       await cmdTokenStatus();
+      break;
+    }
+    case 'whoami': {
+      await cmdWhoami();
       break;
     }
     default:
