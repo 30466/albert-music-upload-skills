@@ -36,7 +36,27 @@ Token 文件: `~/.abm48_token.json`（自动管理）
 
 阅读本 SKILL.md 获取完整工作流指令。加载后先告知用户已就绪。
 
-### Step 0.5: 检查 Playwright MCP
+### Step 0.5: 检查环境
+
+**1. Node.js**
+
+```bash
+node --version
+```
+
+| 结果 | 操作 |
+|------|------|
+| 输出版本号如 `v18.0.0` | ✅ 继续 |
+| `command not found: node` | ❌ 引导安装 |
+
+安装指引：
+- **macOS**: `brew install node`
+- **Linux**: `apt install nodejs` 或 `dnf install nodejs`
+- **Windows**: 从 https://nodejs.org 下载 LTS 版本安装
+
+安装后再次运行 `node --version` 确认。
+
+**2. Playwright MCP**
 
 检查当前环境是否有 `playwright_browser_navigate` 等浏览器工具可用。
 - **有** → 跳过本步
