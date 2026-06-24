@@ -184,10 +184,11 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs s
 
 脚本返回 `matched`（精确 case-insensitive 匹配）和 `all`（模糊匹配）。无需传 token，脚本自动读取本地 token。
 
-- **有精确匹配**：取 `matched` 中 `cover_date` 最新的一条，复用其：
-  - `language_name` → 语种
-  - `original_artists` → 原唱者
-  - `song_type` → 歌曲类型（原创/翻唱）（若无则默认"翻唱"）
+- **有精确匹配**：
+  - 检查所有 `matched` 条目的 `original_artists`：
+    - **全部一致** → 直接复用该原唱，不询问
+    - **存在不一致**（同名但原唱不同）→ 列出不同版本让用户选择
+  - 复用字段：`language_name`、`song_type`
   - 如果翻唱者字段与文件夹名不同，记录差异后续询问
 - **无精确匹配**：
   - 联网搜索：搜索 `"<song_title>" 原唱` 确定原唱者和语种
