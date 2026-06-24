@@ -9,17 +9,25 @@ description: Batch upload audio files to abm48.com with automatic metadata extra
 
 批量上传音频文件到 albert-music 网站 (abm48.com)。自动从文件夹结构提取翻唱者和日期，从文件名提取歌名，在网站搜索已有同名词条复用原唱/语种信息，未匹配则联网搜索。
 
+Token 全程由本地脚本管理，**不出现在 LLM 上下文或命令行参数中**，零隐私风险。
+
 ## Script Reference
 
 脚本路径: `scripts/abm_upload.mjs`
 
+Token 文件: `~/.abm48_token.json`（自动管理）
+
 | 命令 | 用途 |
 |------|------|
 | `node abm_upload.mjs scan <dir>` | 递归扫描目录中所有音频文件，按目录分组输出 JSON |
-| `node abm_upload.mjs search <token> <title>` | 调用网站搜索接口查找同名歌曲（case-insensitive） |
-| `node abm_upload.mjs meta <token>` | 获取可用封面列表、语种列表、状态列表 |
-| `node abm_upload.mjs upload <token> '<json>' <audioPath> [coverPath]` | 上传单首歌曲 |
+| `node abm_upload.mjs search <title>` | 调用网站搜索接口查找同名歌曲（case-insensitive） |
+| `node abm_upload.mjs meta` | 获取可用封面列表、语种列表、状态列表 |
+| `node abm_upload.mjs upload '<json>' <audioPath> [coverPath]` | 上传单首歌曲 |
 | `node abm_upload.mjs date <folderName>` | 解析时间文件夹，应用 06:00 边界，输出 `YYYYMMDD` |
+| `node abm_upload.mjs token-save` | 交互式保存 token（粘贴模式） |
+| `node abm_upload.mjs token-status` | 检查 token 有效期，过期自动刷新 |
+
+**注意**: `search`/`meta`/`upload` 命令不再需要传 token，脚本自动从 `~/.abm48_token.json` 读取并管理。
 
 ## Workflow
 
@@ -27,16 +35,36 @@ description: Batch upload audio files to abm48.com with automatic metadata extra
 
 阅读本 SKILL.md 获取完整工作流指令。加载后先告知用户已就绪。
 
-### Step 1: 获取 Token
+### Step 1: 获取 Token（零上下文暴露）
 
 1. 使用 Playwright 打开浏览器，导航到 `https://abm48.com`
 2. 告诉用户：**请在浏览器中登录你的账号，登录完成后通知我**
-3. 用户登录后，从浏览器提取 `access_token`：
-   - 打开浏览器开发者工具（F12）
-   - 在 Console 执行：`localStorage.getItem('access_token')`
-   - 或者在 Application → Local Storage 中找到 `access_token`
-   - 或在 Network 标签中找一个 API 请求，复制 `Authorization: Bearer <token>`
-4. 将 token 存入变量，后续所有 API 调用都需要
+3. 用户登录后，调用 `playwright_browser_run_code_unsafe` 执行以下代码：
+
+```js
+async (page) => {
+  const fs = require('fs');
+  const path = require('path');
+  const os = require('os');
+  const accessToken = await page.evaluate(() => localStorage.getItem('access_token'));
+  const refreshToken = await page.evaluate(() => localStorage.getItem('refresh_token'));
+  const tokenFile = path.join(os.homedir(), '.abm48_token.json');
+  fs.writeFileSync(tokenFile, JSON.stringify({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    updated_at: Date.now()
+  }, null, 2));
+  return 'Token saved to ' + tokenFile;
+}
+```
+
+4. 你只会看到返回的 `"Token saved to /Users/xxx/.abm48_token.json"`，**token 值永不进入对话上下文**
+
+**备用方案**（若 Playwright 不可用）：让用户在终端运行：
+```bash
+node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs token-save
+```
+然后从浏览器 Console 复制粘贴 `access_token` 和 `refresh_token`。
 
 ### Step 2: 扫描音频文件并展示目录结构
 
@@ -105,10 +133,10 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs d
 #### 4b. 搜网站查重
 
 ```bash
-node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs search <token> "<song_title>"
+node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs search "<song_title>"
 ```
 
-脚本返回 `matched`（精确 case-insensitive 匹配）和 `all`（模糊匹配）。
+脚本返回 `matched`（精确 case-insensitive 匹配）和 `all`（模糊匹配）。无需传 token，脚本自动读取本地 token。
 
 - **有精确匹配**：取 `matched` 中 `cover_date` 最新的一条，复用其：
   - `language_name` → 语种
@@ -137,7 +165,7 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs s
 先获取一次元数据（可缓存供整批使用）：
 
 ```bash
-node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs meta <token>
+node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs meta
 ```
 
 返回：
@@ -163,13 +191,13 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs m
 #### 4f. 上传
 
 ```bash
-node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs upload <token> \
+node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs upload \
   '{"title":"晴天","cover_artists":"谭思慧","original_artists":"周杰伦","language":"国语歌(河外)","status":"直播","cover_date":"20250613","song_type":"翻唱","cover_art_url":"/static/covers/tansihui.jpg","uploader_username":"冬鹅白"}' \
   /path/to/audio.mp3 \
   [/path/to/cover.jpg]
 ```
 
-若无需上传新封面则不传 `coverPath` 参数。
+若无需上传新封面则不传 `coverPath` 参数。无需传 token，脚本自动读取本地 token。
 
 **构造 JSON 字段规则**：
 - 所有值用英文逗号 `,` 分隔多人名单
@@ -189,7 +217,7 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs u
 | `cover_artists` | 文件夹名（需确认）或用户指定，多人英文逗号分隔 |
 | `original_artists` | 网站查重复用 or 联网搜索 |
 | `language` | 网站查重复用 or 联网搜索后从语种列表选择 |
-| `status` | 用户从 `/api/statuses` 选择 |
+| `status` | 用户从 `/api/statuses` 选择或输入新值 |
 | `cover_date` | `/api/date` 命令输出（06:00 边界） |
 | `song_type` | 默认 `翻唱`，网站查重命中则复用 |
 | `cover_art_url` | `"new_upload"` 或已有封面路径 |
@@ -199,4 +227,5 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs u
 
 - 上传后歌曲进入审核队列，不会立即出现在公开列表
 - 多人翻唱或多人原唱名单用英文逗号 `,` 分隔
+- Token 存储在 `~/.abm48_token.json`，自动续期，30 天免登录
 - 脚本依赖 Node.js 18+（原生 fetch + FormData + Blob）

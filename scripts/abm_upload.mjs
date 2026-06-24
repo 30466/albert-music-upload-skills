@@ -3,19 +3,101 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
+import readline from 'node:readline';
 
 const API_BASE = 'https://abm48.com';
 const AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.flac', '.aac', '.ogg', '.wma', '.opus']);
+const TOKEN_FILE = path.join(os.homedir(), '.abm48_token.json');
 
 function usage() {
   console.error(`Usage:
   node abm_upload.mjs scan <dir>                     Scan directory for audio files
-  node abm_upload.mjs search <token> <title>          Search site for song by title
-  node abm_upload.mjs meta <token>                    Fetch covers/languages/statuses
-  node abm_upload.mjs upload <token> '<json>' <audio> [cover]
-                                                     Upload a song
+  node abm_upload.mjs search <title>                  Search site for song by title
+  node abm_upload.mjs meta                            Fetch covers/languages/statuses
+  node abm_upload.mjs upload '<json>' <audio> [cover] Upload a song
   node abm_upload.mjs date <folderName>               Parse date with 06:00 boundary
+  node abm_upload.mjs token-save                      Save tokens via interactive paste
+  node abm_upload.mjs token-status                    Check token validity, auto-refresh
 `);
+}
+
+// ======================== TOKEN MANAGEMENT ========================
+
+function decodeJwt(token) {
+  try {
+    const payload = token.split('.')[1];
+    const json = Buffer.from(payload, 'base64url').toString('utf8');
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+function tokenFilePath() {
+  return TOKEN_FILE;
+}
+
+function readTokenFile() {
+  try {
+    const raw = fs.readFileSync(TOKEN_FILE, 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function writeTokenFile(data) {
+  fs.writeFileSync(TOKEN_FILE, JSON.stringify(data, null, 2), 'utf8');
+}
+
+function saveTokens(accessToken, refreshToken) {
+  writeTokenFile({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    updated_at: Date.now(),
+  });
+}
+
+function clearTokens() {
+  try { fs.unlinkSync(TOKEN_FILE); } catch {}
+}
+
+function isTokenExpired(token) {
+  const decoded = decodeJwt(token);
+  if (!decoded || !decoded.exp) return true;
+  return decoded.exp * 1000 < Date.now();
+}
+
+async function refreshAccessToken(refreshToken) {
+  const res = await fetch(`${API_BASE}/api/refresh`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${refreshToken}`,
+      'Accept': 'application/json',
+    },
+  });
+  if (!res.ok) throw new Error(`Refresh failed: HTTP ${res.status}`);
+  const data = await res.json();
+  return data;
+}
+
+async function loadToken() {
+  const stored = readTokenFile();
+  if (!stored) throw new Error('No token found. Run token-save first or use Playwright to init.');
+
+  let accessToken = stored.access_token;
+  const refreshToken = stored.refresh_token;
+
+  if (isTokenExpired(accessToken)) {
+    if (!refreshToken) throw new Error('access_token expired and no refresh_token available.');
+    const refreshed = await refreshAccessToken(refreshToken);
+    accessToken = refreshed.access_token;
+    const newRefreshToken = refreshed.refresh_token || refreshToken;
+    saveTokens(accessToken, newRefreshToken);
+  }
+
+  return accessToken;
 }
 
 // ======================== SCAN ========================
@@ -64,7 +146,7 @@ async function scanDir(rootDir) {
 
 async function apiGet(token, urlPath) {
   const headers = { Accept: 'application/json' };
-  if (token && token !== '-') headers['Authorization'] = `Bearer ${token}`;
+  if (token) headers['Authorization'] = `Bearer ${token}`;
   const res = await fetch(`${API_BASE}${urlPath}`, { headers });
   const text = await res.text();
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${urlPath}\n${text.slice(0, 500)}`);
@@ -77,7 +159,7 @@ async function apiGet(token, urlPath) {
 
 async function apiPostForm(token, urlPath, formData) {
   const headers = {};
-  if (token && token !== '-') headers['Authorization'] = `Bearer ${token}`;
+  if (token) headers['Authorization'] = `Bearer ${token}`;
   const res = await fetch(`${API_BASE}${urlPath}`, { method: 'POST', headers, body: formData });
   const text = await res.text();
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${urlPath}\n${text.slice(0, 1000)}`);
@@ -90,10 +172,10 @@ async function apiPostForm(token, urlPath, formData) {
 
 // ======================== COMMANDS ========================
 
-async function cmdSearch(token, title) {
+async function cmdSearch(title) {
+  const token = await loadToken();
   const q = encodeURIComponent(title);
 
-  // Primary: /api/search
   let searchResult = { songs: [] };
   try {
     searchResult = await apiGet(token, `/api/search?q=${q}`);
@@ -101,7 +183,6 @@ async function cmdSearch(token, title) {
     logErr(`search API warning: ${e.message}`);
   }
 
-  // Detailed: /api/songs/filter
   let filterResult = { songs: [] };
   try {
     filterResult = await apiGet(token, `/api/songs/filter?type=keyword&value=${q}&limit=30`);
@@ -119,16 +200,15 @@ async function cmdSearch(token, title) {
     if (!seenIds.has(s.id)) { seenIds.add(s.id); songs.push(s); }
   }
 
-  // Exact case-insensitive title match
   const lowerTitle = title.toLowerCase().trim();
   const exact = songs.filter(s => s.title.toLowerCase().trim() === lowerTitle);
-  // Sort by date desc
   exact.sort((a, b) => (b.cover_date || '').localeCompare(a.cover_date || ''));
 
   console.log(JSON.stringify({ matched: exact, all: songs }, null, 2));
 }
 
-async function cmdMeta(token) {
+async function cmdMeta() {
+  const token = await loadToken();
   const [covers, languages, statuses, songTypes] = await Promise.all([
     apiGet(token, '/api/covers').catch(() => []),
     apiGet(token, '/api/languages').catch(() => []),
@@ -138,17 +218,16 @@ async function cmdMeta(token) {
   console.log(JSON.stringify({ covers, languages, statuses, songTypes }, null, 2));
 }
 
-async function cmdUpload(token, jsonStr, audioPath, coverPath) {
+async function cmdUpload(jsonStr, audioPath, coverPath) {
+  const token = await loadToken();
   const data = JSON.parse(jsonStr);
 
   const formData = new FormData();
 
-  // Audio file
   const audioBuffer = fs.readFileSync(audioPath);
   const audioBlob = new Blob([audioBuffer], { type: 'audio/mpeg' });
   formData.append('audioFile', audioBlob, path.basename(audioPath));
 
-  // Cover file (optional)
   if (coverPath && coverPath !== 'null' && coverPath !== '') {
     const coverBuffer = fs.readFileSync(coverPath);
     const ext = path.extname(coverPath).toLowerCase();
@@ -157,7 +236,6 @@ async function cmdUpload(token, jsonStr, audioPath, coverPath) {
     formData.append('coverFile', coverBlob, path.basename(coverPath));
   }
 
-  // Form fields
   const fields = ['title', 'cover_artists', 'original_artists', 'language', 'status', 'cover_date', 'song_type', 'cover_art_url', 'uploader_username'];
   for (const f of fields) {
     if (data[f] !== undefined && data[f] !== null && data[f] !== '') {
@@ -193,6 +271,64 @@ function cmdDate(folderName) {
   console.log(`${yy}${mm}${dd}`);
 }
 
+async function cmdTokenSave() {
+  if (process.argv[3] && process.argv[4]) {
+    // From args (internal use, tokens piped from Playwright)
+    saveTokens(process.argv[3], process.argv[4]);
+    console.log('Token saved to', TOKEN_FILE);
+    return;
+  }
+
+  // Interactive paste mode
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const accessToken = await new Promise(resolve => {
+    rl.question('Paste your access_token: ', resolve);
+  });
+  const refreshToken = await new Promise(resolve => {
+    rl.question('Paste your refresh_token (optional, press Enter to skip): ', resolve);
+  });
+  rl.close();
+  saveTokens(accessToken.trim(), refreshToken.trim());
+  console.log('Token saved to', TOKEN_FILE);
+}
+
+async function cmdTokenStatus() {
+  const stored = readTokenFile();
+  if (!stored) {
+    console.log('No token file found at', TOKEN_FILE);
+    process.exit(1);
+  }
+
+  const accessDecoded = decodeJwt(stored.access_token);
+  const refreshDecoded = stored.refresh_token ? decodeJwt(stored.refresh_token) : null;
+
+  const accessExp = accessDecoded?.exp ? new Date(accessDecoded.exp * 1000).toLocaleString() : 'unknown';
+  const accessExpired = isTokenExpired(stored.access_token);
+
+  console.log('Token file:', TOKEN_FILE);
+  console.log('access_token expiry:', accessExp, accessExpired ? '(EXPIRED)' : '(valid)');
+
+  if (refreshDecoded) {
+    const refreshExp = new Date(refreshDecoded.exp * 1000).toLocaleString();
+    const refreshExpired = isTokenExpired(stored.refresh_token);
+    console.log('refresh_token expiry:', refreshExp, refreshExpired ? '(EXPIRED)' : '(valid)');
+  } else {
+    console.log('refresh_token: not stored');
+  }
+
+  if (accessExpired && stored.refresh_token) {
+    console.log('Attempting auto-refresh...');
+    try {
+      const refreshed = await refreshAccessToken(stored.refresh_token);
+      saveTokens(refreshed.access_token, refreshed.refresh_token || stored.refresh_token);
+      console.log('Token refreshed successfully.');
+    } catch (e) {
+      console.error('Refresh failed:', e.message);
+      console.log('Please re-login.');
+    }
+  }
+}
+
 // ======================== MAIN ========================
 
 function logErr(msg) {
@@ -219,31 +355,35 @@ async function main() {
       break;
     }
     case 'search': {
-      const token = process.argv[3];
-      const title = process.argv[4];
-      if (!token || !title) { usage(); process.exit(1); }
-      await cmdSearch(token, title);
+      const title = process.argv[3];
+      if (!title) { usage(); process.exit(1); }
+      await cmdSearch(title);
       break;
     }
     case 'meta': {
-      const token = process.argv[3];
-      if (!token) { usage(); process.exit(1); }
-      await cmdMeta(token);
+      await cmdMeta();
       break;
     }
     case 'upload': {
-      const token = process.argv[3];
-      const jsonStr = process.argv[4];
-      const audioPath = process.argv[5];
-      const coverPath = process.argv[6];
-      if (!token || !jsonStr || !audioPath) { usage(); process.exit(1); }
-      await cmdUpload(token, jsonStr, audioPath, coverPath);
+      const jsonStr = process.argv[3];
+      const audioPath = process.argv[4];
+      const coverPath = process.argv[5];
+      if (!jsonStr || !audioPath) { usage(); process.exit(1); }
+      await cmdUpload(jsonStr, audioPath, coverPath);
       break;
     }
     case 'date': {
       const folderName = process.argv[3];
       if (!folderName) { usage(); process.exit(1); }
       cmdDate(folderName);
+      break;
+    }
+    case 'token-save': {
+      await cmdTokenSave();
+      break;
+    }
+    case 'token-status': {
+      await cmdTokenStatus();
       break;
     }
     default:
