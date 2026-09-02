@@ -216,7 +216,7 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs s
 > 翻唱者是否为单人：**[翻唱者名]**？
 
 - 用户确认 → 单人，使用该名字
-- 用户否决 → 询问多人翻唱的具体名单，逗号分隔（如 `谭思慧, 陈珂`）
+- 用户否决 → 询问多人翻唱的具体名单，使用中英文分号分隔（如 `谭思慧；陈珂` 或 `谭思慧; 陈珂`）
 
 **多人翻唱**：用户主动说明此类特殊情况。但如果未说明且文件夹名为单人，按上一条确认。
 
@@ -295,8 +295,9 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs u
 若无需上传新封面则不传 `coverPath` 参数。无需传 token，脚本自动读取本地 token。
 
 **构造 JSON 字段规则**：
-- 所有值用英文逗号 `,` 分隔多人名单
-- 先 trim 再拼接
+- `cover_artists` 和 `original_artists` 中的多人名单必须使用英文分号 `;` 或中文分号 `；` 分隔；推荐统一输出英文分号加空格，例如 `陈珂; 谭思慧`
+- 先 trim 每个名字再拼接；不要使用英文逗号、中文逗号或空格作为歌手分隔符
+- 如果用户提供的是逗号分隔名单，先将其规范化为分号格式后再上传
 
 每首上传后报告结果。所有上传完毕后进入 Step 7。
 
@@ -314,7 +315,7 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs u
 | 上传字段 | 来源 |
 |----------|------|
 | `title` | 文件名去扩展名 |
-| `cover_artists` | 文件夹名（需确认）或用户指定，多人英文逗号分隔 |
+| `cover_artists` | 文件夹名（需确认）或用户指定，多人使用英文分号 `;` 或中文分号 `；` 分隔 |
 | `original_artists` | 网站查重复用 or 联网搜索 |
 | `language` | 网站查重复用 or 联网搜索后从语种列表选择 |
 | `status` | 用户从 `/api/statuses` 选择或输入新值 |
@@ -326,6 +327,6 @@ node /Users/cbj/Documents/48/skills/albert-music-upload/scripts/abm_upload.mjs u
 ## 注意
 
 - 上传后歌曲进入审核队列，不会立即出现在公开列表
-- 多人翻唱或多人原唱名单用英文逗号 `,` 分隔
+- 多人翻唱或多人原唱名单用英文分号 `;` 或中文分号 `；` 分隔；上传前不得使用逗号或空格拼接多人名单
 - Token 存储在 `~/.abm48_token.json`，自动续期，30 天免登录
 - 脚本依赖 Node.js 18+（原生 fetch + FormData + Blob）
